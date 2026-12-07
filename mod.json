@@ -2,7 +2,7 @@
 	"geode": "6.0.0",
 	"gd": {
 		"win": "2.2091",
-		"android64": "2.2091"
+		"android": "2.2091"
 	},
 	"id": "tunombre.precise-tap",
 	"name": "Precise Tap",
@@ -23,14 +23,6 @@
 			"min": 0.0,
 			"max": 1.0,
 			"control": { "slider": true }
-		},
-		"max-substeps": {
-			"type": "int",
-			"name": "Máximo de sub-pasos por frame",
-			"description": "Más pasos = más precisión pero más carga. 4 va bien en la mayoría de celulares.",
-			"default": 4,
-			"min": 1,
-			"max": 16
 		}
 	}
 }
