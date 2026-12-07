@@ -1,18 +1,24 @@
-// Precise Tap: aplica cada clic en el paso de física donde ocurrió.
+// Precise Tap: aplica cada clic en el momento donde ocurrio.
 //
-// En GD 2.2 la física corre en pasos pequeños (processCommands se llama una
-// vez por paso, con isLastTick marcando el último del frame). Antes, todos los
-// clics de un frame se aplicaban en el primer paso. Aquí cada clic se guarda
-// con su hora y se aplica en el paso que le corresponde dentro del frame.
+// En GD 2.2 la fisica corre en pasos pequenos (processCommands se llama una
+// vez por paso, con isLastTick marcando el ultimo del frame). Cada clic se
+// guarda con su hora y se aplica en el paso que le corresponde dentro del frame.
+//
+// Ajuste "Precision de input (Hz)": si es mayor que la frecuencia de pasos del
+// juego, cada paso se parte en sub-pasos mas cortos y los clics se aplican
+// entre ellos. EXPERIMENTAL: el juego no esta pensado para esto.
 
 #include <Geode/Geode.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
+#include <Geode/modify/PauseLayer.hpp>
+#include <Geode/ui/GeodeUI.hpp>
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <deque>
+#include <string>
 
 using namespace geode::prelude;
 using Clock = std::chrono::steady_clock;
@@ -26,6 +32,8 @@ namespace {
 		bool isPlayer1;
 	};
 
+	constexpr int kMaxSubSteps = 8;
+
 	std::deque<PendingInput> g_queue;
 	Clock::time_point g_prevFrame{};
 	Clock::time_point g_curFrame{};
@@ -38,6 +46,15 @@ namespace {
 			&& typeinfo_cast<PlayLayer*>(layer) != nullptr;
 	}
 
+	int targetHz() {
+		try {
+			int hz = std::stoi(Mod::get()->getSettingValue<std::string>("target-hz"));
+			return std::clamp(hz, 1, 5000);
+		} catch (...) {
+			return 240;
+		}
+	}
+
 	void resetState() {
 		g_queue.clear();
 		g_prevFrame = {};
@@ -48,7 +65,7 @@ namespace {
 
 class $modify(PreciseTapLayer, GJBaseGameLayer) {
 	// Captura el input con su hora. Si el juego lo llama desde dentro de un
-	// paso de física, se aplica tal cual (no hay hora útil que rescatar).
+	// paso de fisica, se aplica tal cual (no hay hora util que rescatar).
 	void handleButton(bool down, int button, bool isPlayer1) {
 		if (g_replaying || g_inStep || !isActive(this)) {
 			return GJBaseGameLayer::handleButton(down, button, isPlayer1);
@@ -72,29 +89,33 @@ class $modify(PreciseTapLayer, GJBaseGameLayer) {
 		float frameLen = valid ? FSec(g_curFrame - g_prevFrame).count() : 0.f;
 		if (frameLen <= 0.f || frameLen > 0.1f) valid = false;
 
-		if (!g_queue.empty()) {
-			// Hora a la que empieza este paso dentro de la ventana del frame.
-			int steps = 1;
-			float stepLen = 0.f;
-			float shift = 0.f;
-			if (valid) {
-				steps = std::max(1, static_cast<int>(std::lround(frameLen / dt)));
-				stepLen = frameLen / static_cast<float>(steps);
-				// Compensación móvil: los toques llegan con retraso, se corren hacia atrás.
-				shift = static_cast<float>(
-					Mod::get()->getSettingValue<double>("mobile-compensation")
-				) * frameLen;
-			}
-			float limit = static_cast<float>(g_step + 1) * stepLen;
+		// Cuantos pasos tiene este frame y cuanto dura cada uno (hora real).
+		float stepLen = 0.f;
+		float shift = 0.f;
+		int subSteps = 1;
+		if (valid) {
+			int steps = std::max(1, static_cast<int>(std::lround(frameLen / dt)));
+			stepLen = frameLen / static_cast<float>(steps);
+			// Compensacion movil: los toques llegan con retraso, se corren hacia atras.
+			shift = static_cast<float>(
+				Mod::get()->getSettingValue<double>("mobile-compensation")
+			) * frameLen;
+			// Sub-pasos para llegar a la frecuencia pedida.
+			subSteps = std::clamp(
+				static_cast<int>(std::lround(static_cast<float>(targetHz()) * dt)),
+				1, kMaxSubSteps
+			);
+		}
 
+		// Aplica los clics cuya hora ya paso (o todos, si flushAll).
+		auto drain = [&](float limit, bool flushAll) {
 			while (!g_queue.empty()) {
 				auto const& in = g_queue.front();
 				float offset = valid
 					? FSec(in.time - g_prevFrame).count() - shift
 					: 0.f;
 
-				// Aún no le toca: esperar al paso siguiente (salvo último paso o sin datos).
-				if (valid && !isLastTick && offset >= limit) break;
+				if (valid && !flushAll && offset >= limit) break;
 
 				auto input = in;
 				g_queue.pop_front();
@@ -103,13 +124,51 @@ class $modify(PreciseTapLayer, GJBaseGameLayer) {
 				GJBaseGameLayer::handleButton(input.down, input.button, input.isPlayer1);
 				g_replaying = false;
 			}
+		};
+
+		for (int j = 0; j < subSteps; ++j) {
+			bool lastSub = (j == subSteps - 1);
+			bool lastTick = isLastTick && lastSub;
+
+			// Fin de este sub-paso dentro de la ventana del frame.
+			float limit = (static_cast<float>(g_step)
+				+ static_cast<float>(j + 1) / static_cast<float>(subSteps)) * stepLen;
+			drain(limit, lastTick);
+
+			g_inStep = true;
+			GJBaseGameLayer::processCommands(
+				dt / static_cast<float>(subSteps), isHalfTick, lastTick
+			);
+			g_inStep = false;
 		}
 
-		g_inStep = true;
-		GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
-		g_inStep = false;
-
 		g_step = isLastTick ? 0 : g_step + 1;
+	}
+};
+
+// Boton en el menu de pausa que abre los ajustes del mod.
+class $modify(PreciseTapPause, PauseLayer) {
+	void customSetup() {
+		PauseLayer::customSetup();
+
+		auto winSize = CCDirector::sharedDirector()->getWinSize();
+
+		auto sprite = ButtonSprite::create("Precise Tap");
+		sprite->setScale(0.7f);
+
+		auto button = CCMenuItemSpriteExtra::create(
+			sprite, this, menu_selector(PreciseTapPause::onPreciseTap)
+		);
+
+		auto menu = CCMenu::create();
+		menu->setID("precise-tap-menu"_spr);
+		menu->addChild(button);
+		menu->setPosition({ winSize.width / 2.f, 28.f });
+		this->addChild(menu, 10);
+	}
+
+	void onPreciseTap(CCObject*) {
+		openSettingsPopup(Mod::get());
 	}
 };
 

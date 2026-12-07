@@ -6,19 +6,26 @@
 	},
 	"id": "tunombre.precise-tap",
 	"name": "Precise Tap",
-	"version": "v0.1.0",
+	"version": "v0.2.0",
 	"developer": "tunombre",
-	"description": "Aplica cada clic en el sub-frame correcto. Ajustado para celular y pantallas de 60 Hz.",
+	"description": "Aplica cada clic en el momento exacto. Ajustado para celular y pantallas de 60 Hz.",
 	"settings": {
 		"enabled": {
 			"type": "bool",
 			"name": "Activado",
 			"default": true
 		},
+		"target-hz": {
+			"type": "string",
+			"name": "Precision de input (Hz)",
+			"description": "A cuantos Hz se aplican tus clics. 240 es lo normal del juego. Mas alto = clics mas precisos, pero mas carga y es EXPERIMENTAL: puede romper triggers o dar lag. Empieza en 480 y prueba en modo practica.",
+			"default": "240",
+			"one-of": ["60", "120", "240", "480", "720", "960", "1440"]
+		},
 		"mobile-compensation": {
 			"type": "float",
-			"name": "Compensación móvil (fracción de frame)",
-			"description": "En celular los toques llegan agrupados al inicio del frame. Esto los desplaza hacia atrás para centrar el error. 0.5 es un buen punto de partida a 60 Hz.",
+			"name": "Compensacion movil",
+			"description": "Fraccion de frame que se adelanta cada toque. En celular los toques llegan con retraso. 0.5 es un buen punto de partida a 60 Hz.",
 			"default": 0.5,
 			"min": 0.0,
 			"max": 1.0,
